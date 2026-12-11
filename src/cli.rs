@@ -1,4 +1,5 @@
 mod build_identity;
+mod editor_jobs;
 #[allow(dead_code)]
 mod mcp;
 
@@ -10,6 +11,7 @@ mod loopback;
 use atk_audio::{Result, audio, edits, project::Project, viewer};
 use serde_json::{Value, json};
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
@@ -21,10 +23,11 @@ atk-audio [--project DIR | DIR] [--port 7880] [--lan]\n\
 atk-audio-cli --serve [--project DIR] [--port PORT] [--lan]\n\
 Commands can also be piped as JSON. Submit a command array to run commands in order.\n\
 Use --mcp to serve MCP over stdio or --commands for machine-readable help.\n\
+Use batch_submit, batch_status, and editor_lease for reconnectable session jobs.\n\
 Use --batch to require an array. Send {\"command\":\"help\"} for command discovery.\n\
 Use --debug to record requests, replies, and saved session state. Use --replay FILE to read a recording.\n\
 On Windows, capture_system records the playback device to a WAV with --output FILE.\n\
-Use spectrogram for a PNG heatmap or audio_analyze with format waveform, features, mel, pcm or impulse.";
+Use spectrogram for a PNG heatmap or audio_analyze with format waveform, features, mel, pcm, impulse, modal or tokens.";
 
 #[derive(Clone, Default)]
 struct Options {
@@ -43,6 +46,7 @@ struct Options {
     debug: bool,
     mcp: bool,
     commands: bool,
+    editor_job_host: bool,
 }
 
 fn main() -> ExitCode {
@@ -96,6 +100,25 @@ fn run() -> Result<()> {
 
     if options.lan && (!options.serve || options.mcp) {
         return Err("--lan requires --serve in atk-audio-cli".into());
+    }
+
+    if options.editor_job_host {
+        options.project = fs::canonicalize(&options.project)?;
+        env::set_current_dir(&options.project)?;
+        let project = Project::new(options.project.clone());
+        let directory = project.editor_session_directory(&options.session)?;
+        editor_jobs::serve(&directory, move |command| {
+            let reads_draft_revision = matches!(command["command"].as_str(), Some("session_start" | "session_inspect"));
+            let mut reply = match execute_with_receipt(&project, &options, command) {
+                Ok(reply) => reply,
+                Err(error) => return json!({"ok":false,"error":error.to_string()}),
+            };
+            if reads_draft_revision && let Some(revision) = reply["result"]["draftRevision"].as_u64() {
+                reply["saved_revision"] = json!(revision);
+            }
+            reply
+        })?;
+        return Ok(());
     }
 
     if options.mcp {
@@ -252,6 +275,7 @@ fn parse_options() -> Result<Options> {
             "--debug" if inline.is_none() => options.debug = true,
             "--mcp" if inline.is_none() => options.mcp = true,
             "--commands" if inline.is_none() => options.commands = true,
+            "--editor-job-host" if inline.is_none() => options.editor_job_host = true,
             "--help" | "-h" if inline.is_none() => options.help = true,
             "--version" | "-V" if inline.is_none() => options.version = true,
             _ => return Err(format!("Unknown option: {argument}").into()),
@@ -305,7 +329,13 @@ fn execute(
     let result = match command["command"].as_str() {
         Some("help") => help::execute(command, command_help())?,
         Some("project_list") => project.list()?,
+        Some("list_viewer_sessions" | "viewer_context" | "list_viewer_snapshots" | "viewer_snapshot") => {
+            atk_audio::viewer_context::execute(project, &command)?
+        }
         Some("session_inspect") => project.document("sessions", session)?,
+        Some("audition_create") => project.update(session, command, |asset| {
+            audio::create_audition(project, asset, command)
+        })?,
         Some("asset_inspect") => {
             project.document("assets", command["asset"].as_str().unwrap_or_default())?
         }
@@ -321,6 +351,19 @@ fn execute(
                 edits::add_melody(asset, command, &source)?;
                 project.store_source(&source, &bytes)?;
                 Ok(source)
+            })?
+        }
+        Some("source_generate_family") => {
+            let sources = audio::family_sources(command)?;
+            project.update(session, command, |asset| {
+                let mut records = Vec::new();
+                for (record, _) in &sources {
+                    records.push(edits::add(&mut asset["sources"], record.clone())?);
+                }
+                for (record, bytes) in &sources {
+                    project.store_source(record, bytes)?;
+                }
+                Ok(json!({"id":command["id"],"sources":records}))
             })?
         }
         Some("source_generate" | "source_import") => {
@@ -347,6 +390,7 @@ fn mcp_catalog() -> Vec<Value> {
         tool
     }).collect();
     catalog.push(mcp::batch_tool("batch"));
+    catalog.extend(editor_jobs::tools());
     catalog
 }
 
@@ -359,6 +403,17 @@ fn mcp_execute(project: &Project, options: &Options, name: &str, arguments: &Val
     }
 
     let request = mcp::native_command(name, arguments)?;
+    if editor_jobs::is_control(name) {
+        if options.output.is_some() {
+            return Err("Set output_path on individual editor job commands".into());
+        }
+
+        let directory = project.editor_session_directory(&options.session).map_err(|error| error.to_string())?;
+        let project_root = fs::canonicalize(&project.root).map_err(|error| error.to_string())?;
+        let launch_args = [OsString::from("--project"), project_root.into_os_string(), "--session".into(), options.session.as_str().into()];
+        return editor_jobs::route(&directory, &launch_args, &request);
+    }
+
     execute_with_receipt(project, options, request).map_err(|error| error.to_string())
 }
 
@@ -367,16 +422,22 @@ fn command_help() -> Value {
         "commands": {
             "help": {},
             "project_list": {},
+            "list_viewer_sessions": {},
+            "viewer_context": {"id":"viewer session UUID, optional for one live tab"},
+            "list_viewer_snapshots": {},
+            "viewer_snapshot": {"id":"snapshot UUID"},
             "session_start": {"asset": "asset ID", "name": "display name"},
             "session_inspect": {},
             "session_publish": {},
             "asset_inspect": {"asset": "asset ID"},
             "asset_name": {"name": "display name"},
-            "source_generate": {"id":"source ID", "instrument":"instrument or synthesis recipe", "frequency":440},
+            "source_generate": {"id":"source ID", "instrument":"instrument or synthesis recipe", "frequency":440, "optional":["wave","partials","strike","hardness","damping","component","modes","gain","seconds","seed","surface","gait","weight"]},
+            "source_generate_family": {"id":"family ID", "strikes":[0.2,0.6,1.0],"takes":4,"seed":1,"optional":["instrument","frequency","hardness","damping","component","modes","gain","seconds","prompt"]},
             "source_import": {"id":"source ID", "location":"WAV path"},
             "melody_import": {"id": "source ID", "location": "WAV path"},
             "track_add": {"id": "track ID"},
             "track_edit": {"id": "track ID"},
+            "audition_create": {"id":"comparison track ID","hits":[{"a":"baseline source ID","b":"candidate source ID","start":0.0,"gain":1.0}],"seed":1,"gap":0.5},
             "clip_add": {"id": "clip ID", "track": "track ID", "source": "source ID"},
             "clip_edit": {"id": "clip ID"},
             "clip_remove": {"id": "clip ID"},
@@ -387,7 +448,7 @@ fn command_help() -> Value {
             "preset_remove": {"id": "preset ID"},
             "session_render": {"seconds":4.0},
             "spectrogram": {"scope":"source | clip | track | mix | wav", "id":"source, clip or track ID", "location":"WAV path for scope wav", "start":0.0, "end":2.0},
-            "audio_analyze": {"format":"features | waveform | mel | pcm", "scope":"source | clip | track | mix | wav", "id":"source, clip or track ID", "location":"WAV path for scope wav", "start":0.0, "end":2.0},
+            "audio_analyze": {"format":"features | waveform | mel | pcm | impulse | modal | tokens", "scope":"source | clip | track | mix | wav", "id":"source, clip or track ID", "location":"WAV path for scope wav", "start":0.0, "end":2.0, "optional":["fftSize","maxModes"]},
             "capture_system": {"seconds":15, "device":"optional Windows playback device name"}
         },
         "examples": [{"command": "project_list"}, {"command": "session_inspect"}],

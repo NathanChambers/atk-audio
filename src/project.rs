@@ -1,13 +1,13 @@
 use crate::Result;
 use serde_json::{Value, json};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub struct Project {
     pub root: PathBuf,
-    write_lock: Option<ProjectLock>,
+    write_lock: Option<File>,
 }
 
 impl Project {
@@ -33,6 +33,11 @@ impl Project {
 
     fn directory(&self, kind: &str) -> PathBuf {
         self.root.join(".audio").join(kind)
+    }
+
+    pub fn editor_session_directory(&self, id: &str) -> Result<PathBuf> {
+        validate_id(id)?;
+        Ok(self.directory("editor-sessions").join(id))
     }
 
     fn document_path(&self, kind: &str, id: &str) -> Result<PathBuf> {
@@ -187,34 +192,38 @@ impl Project {
         Ok(())
     }
 
-    fn lock(&self) -> Result<ProjectLock> {
+    fn lock(&self) -> Result<File> {
         for kind in ["assets", "sessions", "sources"] {
             fs::create_dir_all(self.directory(kind))?;
         }
 
         let path = self.directory("write-lock");
+        let lock = match OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) {
+            Ok(file) => file,
+            Err(_) if path.is_dir() => {
+                return Err(format!(
+                    "Legacy Audio lock directory at {}. Stop all older Audio writers, then remove the empty lock directory before retrying.",
+                    path.display()
+                ).into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        // Keep the lock file in place so every writer locks the same file.
         for attempt in 0..100 {
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(ProjectLock(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempt < 99 => {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(TryLockError::WouldBlock) if attempt < 99 => {
                     std::thread::sleep(Duration::from_millis(40));
                 }
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                Err(TryLockError::WouldBlock) => {
                     return Err("Project is busy. Retry after the current write completes".into());
                 }
-                Err(error) => return Err(error.into()),
+                Err(TryLockError::Error(error)) => return Err(error.into()),
             }
         }
 
         unreachable!("the final attempt returns")
-    }
-}
-
-struct ProjectLock(PathBuf);
-
-impl Drop for ProjectLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
     }
 }
 

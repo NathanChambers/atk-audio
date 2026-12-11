@@ -13,7 +13,9 @@ Use `atk-audio-cli --project DIR --session ID` when choosing or switching target
 - Pass JSON through stdin or `--file FILE`. In PowerShell, use `'{"command":"project_list"}' | atk-audio-cli --project .`.
 - Start a draft with `session_start` and its asset ID. Pass `--session ID` for draft operations. Inspect the draft with `session_inspect` before editing an existing session.
 - Batch commands with known inputs using MCP `batch` or a CLI JSON array. Split batches when a later command depends on a returned result. Earlier successful edits are saved when a later command fails.
+- Use `batch_submit` with a stable `id` and native `commands` for long edits, renders, or analysis jobs. Keep `--project` and `--session` the same when polling `batch_status`. If acknowledgement is lost, check status or repeat the same ID and commands. Fetch individual replies by their one-based `reply` index. If a job is interrupted, inspect the saved draft and receipts before resubmitting any work.
 - Use `session_render` for WAV exports and `spectrogram` or waveform analysis for PNG inspection. Supply a fresh path as MCP `output_path` or CLI `--output FILE`.
+- Set `output_path` on each background export and resolve relative paths from the project root. Use `editor_lease` to renew or pin a job host during a long editing session or close it after the active job drains.
 - Publish with `session_publish` when publication is requested. If another session advanced the asset revision, inspect the current asset before deciding how to reconcile the draft.
 - When the user wants browser playback, run `atk-audio` from the project directory or pass the directory as a path, such as `atk-audio "D:/Game Audio"`.
 - Use `atk-audio --project DIR` for the equivalent named option. Add `--port PORT` when a different port is needed.

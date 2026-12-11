@@ -45,8 +45,10 @@ All times are seconds. IDs use lowercase letters, digits, underscores, and hyphe
 | project_list | None |
 | asset_inspect | asset |
 | asset_name | name |
-| source_generate | id, optional instrument and strike, or wave (tone, noise, additive, or formant). Shared options include gain, seed and prompt. Tone, noise, and additive take seconds, attack, release, and optional am. Tone and noise take frequency and endFrequency. Tone takes harmonics, additive takes partials, and formant takes segments. |
+| source_generate | id and instrument or wave (tone, noise, additive, or formant). For a footstep, set surface and optionally gait and weight. For melodic and struck instruments, use strike. Shared options include gain, seed and prompt. Tone, noise, and additive take seconds, attack, release, and optional am. Tone and noise take frequency and endFrequency. Tone takes harmonics, additive takes partials, and formant takes segments. |
 | source_import | id, location (local file or direct HTTP(S) WAV URL), optional license, attribution, prompt |
+| source_generate_family | id, strikes (1–16 increasing values from 0 to 1), takes (1–16 per strike), optional unsigned 32-bit seed and struck-object settings. Creates all takes in one draft edit, up to 120 seconds in total. |
+| audition_create | id, hits (1–128 objects with source IDs a and b, start in seconds, optional gain). Optional name, unsigned 32-bit seed and gap in seconds (0–10). Adds a level-matched comparison track. |
 | melody_import | id, location (WAV path or URL), optional name and start. Adds a synthesized melody track and clip to the current draft. |
 | capture_system | Windows only. Optional seconds (0.25–30, default 15) and device (a Windows playback endpoint ID). Requires --output path.wav. |
 | track_add, track_edit | id, optional name, gain, pan, mute, solo, lowPassHz, highPassHz (30–20,000 Hz, or null to clear) |
@@ -60,7 +62,7 @@ All times are seconds. IDs use lowercase letters, digits, underscores, and hyphe
 | preset_remove | id |
 | session_render | Optional seconds and sustain, or preset. Requires --output path.wav. |
 | spectrogram | scope (mix, track, clip, source, or wav), id for track/clip/source, optional asset for a published asset, location for a standalone WAV. Requires --output path.png. |
-| audio_analyze | Same selection as spectrogram, plus format (waveform, features, mel, pcm, or impulse). Waveform requires --output path.png. JSON can go to stdout or --output path.json. |
+| audio_analyze | Same selection as spectrogram, plus format (waveform, features, mel, pcm, impulse, modal, or tokens). Waveform requires --output path.png. JSON can go to stdout or --output path.json. |
 
 Clip **trim** is the source offset and **length** is the source window. **Duration** is the maximum timeline playback time. A clip’s **loop** setting repeats its source window. The viewer’s **Loop** checkbox repeats the entire arrangement or preset from the beginning. Trigger clips start when their assigned control fires. Pitch changes playback rate. Gain and pan are linear, with pan from −1 to +1.
 
@@ -79,6 +81,47 @@ Use `instrument` on `source_generate` to play a muted string (`muted-pluck`), a 
 ```
 
 Place the source with `clip_add`. Strike runs from 0 (soft) to 1 (firm), defaults to 0.5, and changes attack time and upper-partial strength. Use gain for level. Each voice rings for 1.5 seconds by default. Shorten it with `seconds`, or override `attack` and `release` in seconds. The source provenance records the instrument, strike and resolved additive settings.
+
+### Compare a struck sound across several takes
+
+Use `instrument: "struck-object"` for a short contact pulse driving a bank of ringing modes. `strike` changes the strength and duration of contact. `hardness` controls how short the pulse is, and increasing `damping` shortens the ringing tail. All three range from 0 to 1 and default to 0.5. Use `component: "contact"` or `"body"` with the same settings and seed to hear each part alone. The default `"mix"` combines them. To define a material, pass `modes` with up to 32 entries containing absolute frequency in Hz, gain from 0 to 1 and amplitude decay time in seconds. A damping of 0.5 preserves the specified decay times.
+
+The following batch builds a comparison in a fresh draft. Both phrases use identical timing and accents. The baseline repeats one source. The candidate uses two different takes of the same strike, then a firmer strike.
+
+```json
+[
+  {"command":"session_start","asset":"cup-comparison"},
+  {"command":"source_generate","id":"cup","instrument":"ceramic-tap","seconds":0.55},
+  {"command":"source_generate_family","id":"rim","strikes":[0.35,0.8],"takes":2,"seed":23,"seconds":0.55},
+  {"command":"audition_create","id":"roll","seed":17,"hits":[
+    {"a":"cup","b":"rim-v1-t1","start":0,"gain":0.7},
+    {"a":"cup","b":"rim-v1-t2","start":0.2,"gain":0.7},
+    {"a":"cup","b":"rim-v2-t1","start":0.4,"gain":1}
+  ]}
+]
+```
+
+Render the draft with `session_render` and a fresh WAV output path. In an arrangement with other tracks, solo the comparison track to hear it in isolation. Listen before inspecting the returned `audition.order`, which identifies the first and second phrases. The seed fixes playback order. `secondStart` gives the second phrase's start in seconds. Each phrase receives one gain multiplier to match stereo RMS across equal-length windows and leave enough peak headroom. Accents and overlapping tails keep their relative levels. This matches signal energy, so timbres with very different spectra can still differ in perceived loudness.
+
+Take IDs use one-based layer and take indices. Each source records its family seed, layer, take, renderer seed and resolved mode settings in provenance. The comparison stores its source choices as ordinary clips, so seeking into the roll or reopening the published asset replays the same take.
+
+### Fit a ringing body from a reference
+
+Select a dry, isolated impact and include the attack and ringing tail. For example, send `{"command":"audio_analyze","format":"modal","scope":"wav","location":"cup-reference.wav","maxModes":6}`. Source, clip, track and mix selections work too. Use `start` and `end` to isolate one hit. The result gives attack and tail start times, frequencies in Hz, amplitude decay times in seconds and a confidence score per mode. Confidence describes the spectral peak and decay fit. Nearby peaks can merge, and room reflections can produce modes of their own.
+
+Copy the returned `recipe` into a `source_generate` command and add an ID to hear the estimated body. Alternatively use its `partials` as the `modes` of a struck-object voice to drive that body with a new contact. Compare the resynthesis against the reference at matched levels. If the result has a null recipe, read `reason`, extend the tail selection or try another hit. A larger power-of-two `fftSize` (512–16384) separates closer frequencies but needs more tail audio. `maxModes` accepts 1–32 and defaults to 6.
+
+### Procedural footsteps
+
+`source_generate` with `instrument: "footstep"` renders one mono heel-to-toe contact. Choose `surface: "gravel"` for clusters of loose stones crunching under the heel, shifting under the sole and scattering at lift-off. Choose `"floorboards"` for a hollow wooden impact with brief creaks as the shoe loads and releases the board.
+
+```json
+{"command":"source_generate","id":"gravel-left","instrument":"footstep","surface":"gravel","gait":"walk","weight":0.54,"seed":651}
+```
+
+`gait` accepts `"walk"` (default) or `"run"`. Running brings the toe contact and lift closer to the heel. `weight` ranges from 0 to 1 (default 0.5) and changes the strength and low end of the sole impact as well as the surface response. `gain` sets output level and defaults to 0.8. The unsigned 32-bit `seed` defaults to 1. Vary it per step to change contact timing and surface detail. Saved provenance includes the resolved toe and lift times in seconds.
+
+The default source lasts 0.65 seconds for walking or 0.45 seconds for running. Set `seconds` between 0.05 and 2 to trim the step or retain its tail. To author a passage, generate individual steps with distinct IDs and seeds, then place them with `clip_add`. Clip starts determine cadence independently of each step's duration.
 
 ## Build the validation suite
 
@@ -150,6 +193,26 @@ Use the returned PNG with a vision-capable agent. The horizontal axis shows seco
 Source and clip times are relative to their own start. Track and mix times follow the timeline. A track or clip is inspected in isolation with its gain and pan applied. An isolated trigger clip fires at zero unless you supply an explicit trigger event. Use **events** to script slider changes and trigger events for a rendered clip, track, or mix. **seconds** sets the render duration, and **sustain** keeps untriggered loops running through that duration. Use **start** and **end** to crop the result.
 
 The default display uses a logarithmic frequency axis, 30 Hz to 16 kHz (capped at half the sample rate), and −85 to 0 dBFS. Change **minHz**, **maxHz**, **floorDb**, **ceilingDb**, **scale** (log or linear), or **fftSize** as needed. A larger FFT resolves nearby pitches more clearly. A smaller FFT gives sharper timing for short transients.
+
+### Versioned audio tokens
+
+Use `{"command":"audio_analyze","format":"tokens","scope":"wav","location":"sample.wav","hopMs":25}`
+to produce a JSON timeline from an existing WAV. Source, clip, track, and mix scopes also work.
+The output is read-only unless you request a JSON output file. Existing formats are unchanged.
+
+- `measurements.frames` reports dBFS peak, RMS and band levels, centroid, flatness and spectral flux.
+  Times are in seconds on the selected source or mix timeline; `firstFrame` and `frameCount` are in samples.
+- `inferred.periodicity` aligns with the measured frames. Entries describe a dominant periodicity
+  candidate in 25–1000 Hz or are null. Confidence is autocorrelation strength, not a probability.
+  A mixed song may yield a dominant periodicity, not separate notes or instruments.
+- `inferred.transients` uses a short envelope to estimate onsets independently of the spectral hop.
+  `tailBelow20DbTime` marks three consecutive short blocks 20 dB below the event peak, or null
+  when not observed within 500 ms after the attack, before another onset, or before the selection ends.
+  These are signal cues, not sound categories or perceptual quality scores.
+
+The result includes `schemaVersion`, source identity where available, measurement settings, and the
+selection bounds. As in `features`, the centered FFT can include neighboring signal outside the selection.
+Analyze at most 120 seconds and 3,000 spectral frames at a time; split long recordings into ranges.
 
 ### Other analysis outputs
 

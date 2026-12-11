@@ -55,6 +55,8 @@ fn handle(
     project: &Project,
     event_streams: &SyncSender<TcpStream>,
 ) -> Result<()> {
+    let address = stream.local_addr()?;
+    let local_peer = stream.peer_addr()?.ip().is_loopback();
     let timeout = Some(Duration::from_secs(2));
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
@@ -67,18 +69,30 @@ fn handle(
     let target = parts.next().unwrap_or("/");
     let path = target.split('?').next().unwrap_or(target);
     let mut tag = None;
-    for line in reader.lines() {
+    let mut headers = BTreeMap::new();
+    let mut duplicate_header = false;
+    for line in reader.by_ref().lines() {
         let line = line?;
         if line.trim().is_empty() {
             break;
         }
-        if let Some((name, value)) = line.split_once(':')
-            && name.eq_ignore_ascii_case("if-none-match")
-        {
-            tag = Some(value.trim().to_owned());
+        if let Some((name, value)) = line.split_once(':') {
+            if name.eq_ignore_ascii_case("if-none-match") {
+                tag = Some(value.trim().to_owned());
+            }
+            duplicate_header |= headers.insert(name.to_ascii_lowercase(), value.trim().to_owned()).is_some();
         }
     }
 
+    let query = target.split_once('?').map_or("", |(_, query)| query);
+    if path == "/api/viewer-snapshots" {
+        let (status, body) = if duplicate_header {
+            ("400 Bad Request", r#"{"error":"Duplicate request header"}"#.to_owned())
+        } else {
+            crate::viewer_context::http(project, method.unwrap_or_default(), query, &headers, address.port(), local_peer, &mut reader)
+        };
+        return Ok(send(&mut stream, status, "application/json", body.as_bytes(), None)?);
+    }
     if method != Some("GET") {
         return Ok(send(
             &mut stream,
@@ -234,6 +248,7 @@ fn static_file(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/viewer.mjs" => (javascript, include_bytes!("../web/viewer.mjs")),
         "/playback.mjs" => (javascript, include_bytes!("../web/playback.mjs")),
         "/audio.mjs" => (javascript, include_bytes!("../web/audio.mjs")),
+        "/snapshots.js" => (javascript, include_bytes!("../web/snapshots.js")),
         "/tune.mjs" => (javascript, include_bytes!("../web/tune.mjs")),
         _ => return None,
     })

@@ -1,18 +1,17 @@
-use atk_audio::project::unique_name;
+use atk_audio::project::{Project, unique_name};
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
+use std::time::{Duration, Instant};
 
 struct TestProject(PathBuf);
 
 impl TestProject {
     fn create() -> Self {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join(unique_name());
+        let path = std::env::temp_dir().join(format!("atk-audio-{}", unique_name()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -34,9 +33,44 @@ impl Drop for TestProject {
     }
 }
 
-struct Viewer(Child);
+#[test]
+fn audition_matches_phrase_energy_preserves_accents_and_replays_saved_takes() {
+    let project = TestProject::create();
+    let commands = json!([
+        {"command":"session_start","asset":"comparison"},
+        {"command":"source_generate","id":"quiet","frequency":400,"gain":0.2,"seconds":0.1},
+        {"command":"source_generate","id":"loud","frequency":400,"gain":0.8,"seconds":0.1},
+        {"command":"audition_create","id":"listen","gap":0.1,"seed":0,"hits":[
+            {"a":"quiet","b":"loud","start":0.0,"gain":0.5},
+            {"a":"quiet","b":"loud","start":0.2}]},
+        {"command":"session_publish"}
+    ]);
+    let output = replies(project.command("review", commands, &[]));
+    let receipt = &output[3]["result"]["audition"];
+    assert_eq!(receipt["order"], json!(["a","b"]));
+    assert!((receipt["phraseGains"][1].as_f64().unwrap() - 0.25).abs() < 0.001);
+    let published = replies(project.command("review", json!({"command":"asset_inspect","asset":"comparison"}), &[]));
+    let track = &published[0]["result"]["asset"]["tracks"][0];
+    assert_eq!(track["audition"], *receipt);
+    assert_eq!(track["clips"][2]["source"], "loud");
 
-impl Drop for Viewer {
+    replies(project.command("review", json!({"command":"session_render"}), &["--output","review.wav"]));
+    let wav = fs::read(project.0.join("review.wav")).unwrap();
+    let samples: Vec<_> = wav[44..].chunks_exact(4).map(|frame| i16::from_le_bytes([frame[0],frame[1]]) as f64).collect();
+    let energy = |start: usize| samples[start..start+4800].iter().map(|v| v*v).sum::<f64>();
+    let second = (receipt["secondStart"].as_f64().unwrap() * 48000.).round() as usize;
+    assert!((energy(0) / energy(9600) - 0.25).abs() < 0.001);
+    assert!((energy(0) / energy(second) - 1.).abs() < 0.001);
+
+    let invalid = json!({"command":"audition_create","id":"broken","hits":[{"a":"quiet","b":"missing","start":0}]});
+    assert!(!project.command("review", invalid, &[]).status.success());
+    let draft = replies(project.command("review", json!({"command":"session_inspect"}), &[]));
+    assert_eq!(draft[0]["result"]["asset"]["tracks"].as_array().unwrap().len(), 1);
+}
+
+struct TestChild(Child);
+
+impl Drop for TestChild {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
@@ -53,6 +87,85 @@ fn replies(output: Output) -> Vec<Value> {
         .lines()
         .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
         .collect()
+}
+
+#[test]
+fn struck_families_are_repeatable_and_publish_atomically_to_the_draft() {
+    let project = TestProject::create();
+    let family = json!({"command":"source_generate_family","id":"cup","strikes":[0.1,0.9],"takes":2,"seed":1234,"seconds":0.04});
+    let mut previous = None;
+    for session in ["first", "second"] {
+        replies(project.command(session, json!({"command":"session_start","asset":session}), &[]));
+        let result = replies(project.command(session, family.clone(), &[]));
+        let records = result[0]["result"]["sources"].as_array().unwrap();
+        assert_eq!(records.len(), 4);
+        assert_eq!(records[3]["id"], "cup-v2-t2");
+        assert_ne!(records[0]["hash"], records[1]["hash"]);
+        assert_eq!(records[3]["provenance"]["settings"]["family"], json!({"id":"cup","seed":1234,"layer":2,"take":2}));
+        if let Some(previous) = previous {
+            assert_eq!(*records, previous);
+        }
+        previous = Some(records.clone());
+    }
+
+    replies(project.command("collision", json!({"command":"session_start","asset":"collision"}), &[]));
+    replies(project.command("collision", json!({"command":"source_generate","id":"cup-v2-t2","seconds":0.01}), &[]));
+    let before = replies(project.command("collision", json!({"command":"session_inspect"}), &[]));
+    assert!(!project.command("collision", family, &[]).status.success());
+    let after = replies(project.command("collision", json!({"command":"session_inspect"}), &[]));
+    assert_eq!(before, after);
+}
+
+#[test]
+fn project_write_lock_survives_abrupt_writer_exit() {
+    const PROJECT_ENV: &str = "ATK_AUDIO_LOCK_TEST_PROJECT";
+    if let Some(root) = std::env::var_os(PROJECT_ENV) {
+        let root = PathBuf::from(root);
+        let project = Project::new(root.clone());
+        project.run_validation_suite("crash-lock-fixture", "unused", |_| {
+            fs::write(root.join("writer-locked"), [])?;
+            loop {
+                std::thread::park();
+            }
+        }).unwrap();
+        return;
+    }
+
+    let project = TestProject::create();
+    let lock_path = project.0.join(".audio/write-lock");
+    fs::create_dir_all(&lock_path).unwrap();
+    let start = json!({"command":"session_start","asset":"recover"});
+    let legacy = project.command("existing", start.clone(), &[]);
+    assert!(!legacy.status.success());
+    assert!(String::from_utf8_lossy(&legacy.stderr).contains("Legacy Audio lock directory"));
+    assert!(lock_path.is_dir());
+    fs::remove_dir(&lock_path).unwrap();
+    replies(project.command("existing", start, &[]));
+
+    let mut writer = TestChild(Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "project_write_lock_survives_abrupt_writer_exit"])
+        .env(PROJECT_ENV, &project.0)
+        .spawn()
+        .unwrap());
+    let started = Instant::now();
+    while !project.0.join("writer-locked").exists() {
+        assert!(writer.0.try_wait().unwrap().is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let edit = json!({"command":"track_add","id":"after-crash"});
+    let busy = project.command("existing", edit.clone(), &[]);
+    assert!(!busy.status.success());
+    assert!(String::from_utf8_lossy(&busy.stderr).contains("Project is busy"));
+
+    writer.0.kill().unwrap();
+    writer.0.wait().unwrap();
+    assert!(lock_path.is_file());
+    replies(project.command("existing", edit, &[]));
+    let inspect = replies(project.command("existing", json!({"command":"session_inspect"}), &[]));
+    assert_eq!(inspect[0]["result"]["asset"]["tracks"][0]["id"], "after-crash");
+    assert_eq!(inspect[0]["result"]["draftRevision"], 1);
 }
 
 #[test]
@@ -266,7 +379,7 @@ fn viewer_reads_snapshots_and_rejects_writes() {
     let project = TestProject::create();
     let start = json!({"command": "session_start", "asset": "pickup"});
     replies(project.command("draft", start, &[]));
-    let mut viewer = Viewer(
+    let mut viewer = TestChild(
         Command::new(env!("CARGO_BIN_EXE_atk-audio"))
             .arg("--headless")
             .current_dir(project.0.parent().unwrap())

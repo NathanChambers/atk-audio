@@ -1,7 +1,7 @@
 use super::*;
 use std::collections::HashMap;
 
-struct Event<'a> {
+pub(super) struct Event<'a> {
     frame: usize,
     id: &'a str,
     value: f64,
@@ -60,7 +60,7 @@ impl Filter {
         y
     }
 }
-fn mix(
+pub(super) fn mix(
     asset: &Value,
     sources: &HashMap<String, Audio>,
     duration: f64,
@@ -232,8 +232,13 @@ pub fn process(project: &Project, session: &str, c: &Value) -> Result<(Value, Ve
         if c["command"] == "audio_analyze" && c.get("preset").is_some() {
             return Err("Presets apply to rendered audio".into());
         }
-        let audio = decode(&read_source(&c["location"])?)?;
-        return analysis::analyze(&audio, c, json!({"scope":scope}));
+        let bytes = read_source(&c["location"])?;
+        let audio = decode(&bytes)?;
+        let mut metadata = json!({"scope":scope});
+        if c["format"] == "tokens" {
+            metadata["source"] = json!({"wavSha256":format!("{:x}", Sha256::digest(&bytes))});
+        }
+        return analysis::analyze(&audio, c, metadata);
     }
     let doc = if !render && c.get("asset").is_some() {
         project.document("assets", c["asset"].as_str().unwrap_or_default())?
@@ -251,6 +256,12 @@ pub fn process(project: &Project, session: &str, c: &Value) -> Result<(Value, Ve
         decode(&fs::read(path)?)
     };
     let mut metadata = json!({"scope":scope,"id":c.get("id").unwrap_or(&asset["id"])});
+    if c["format"] == "tokens" {
+        metadata["source"] = json!({"asset":asset["id"],"revision":doc["revision"],"session":c.get("asset").is_none().then_some(session)});
+        if scope == "source" {
+            metadata["source"]["wavSha256"] = find(&asset, "sources", &c["id"])?["hash"].clone();
+        }
+    }
     if scope == "source" {
         if preset.is_some() {
             return Err("Presets apply to rendered audio".into());

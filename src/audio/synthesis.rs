@@ -1,6 +1,6 @@
 use super::*;
 use std::f64::consts::TAU;
-fn random(state: &mut u32) -> f64 {
+pub(super) fn random(state: &mut u32) -> f64 {
     *state = state.wrapping_mul(1664525).wrapping_add(1013904223);
     f64::from(*state) / 2147483648. - 1.
 }
@@ -12,6 +12,12 @@ struct Partial {
     damping: f64,
 }
 pub(super) fn generate(c: &Value) -> Result<(Audio, Value)> {
+    if c["instrument"] == "footstep" {
+        return super::footstep::generate(c);
+    }
+    if c["instrument"] == "struck-object" {
+        return super::struck_object::generate(c);
+    }
     if c.get("instrument").is_none() && c["wave"] == "formant" {
         return formants(c);
     }

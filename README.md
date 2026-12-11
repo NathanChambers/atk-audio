@@ -24,6 +24,14 @@ Add the [`atk-audio` skill](.agents/skills/atk-audio/SKILL.md) using your agent'
 
 > Create a short UI confirmation sound, show me a spectrogram, and export it as WAV.
 
+### Reconnect to a long session job
+
+Select the draft with `--project DIR --session ID`. Send `batch_submit` with a stable `id` and an ordered array of native `commands`. If the client disconnects before receiving an acknowledgement, send the same ID and commands again or query `batch_status` with the ID. Include `reply: 1` to retrieve the first command's saved response after it finishes. Use `output_path` on individual commands that write files and resolve relative paths from the project root.
+
+`editor_lease` can report status, renew the idle interval, pin or unpin the host, or close it after the active job finishes. These controls are also available through MCP. Existing synchronous commands and batches keep their reply formats.
+
+Audio project writes use an operating-system lock on `.audio/write-lock`. The operating system releases the lock when a writer exits, and the lock file stays in the project. If an older Audio version left a directory at that path, stop all writers for the project and remove only that empty directory before retrying with the updated CLI. Use the updated CLI for subsequent writes. Older releases treat the lock file as busy.
+
 ## Open the viewer
 
 Run `atk-audio` from your project directory. Open the printed URL to see a picker for saved assets and sessions. Choose one, then press **Play** to hear the arrangement and use **Solo** to audition individual tracks.
@@ -43,3 +51,9 @@ To browse the read-only viewer from another device on a trusted local network, r
 ## License
 
 [MIT](LICENSE)
+
+### Viewer snapshots
+
+Open **Snapshots** in the local viewer. The name is optional. Use **Copy reference** to paste the snapshot name and ID into an agent conversation. Use **Restore** or **Delete** to manage captures. A capture includes the selected clip and track, its time range, the audition preset and playhead. Restore leaves playback paused. Saved snapshots are stored separately from the audio documents in `.atk-viewer/atk-audio`.
+
+The CLI and MCP expose `list_viewer_sessions`, `viewer_context`, `list_viewer_snapshots`, and `viewer_snapshot`. Pass the copied ID to `viewer_snapshot`. `viewer_context` can omit the ID when only one viewer tab is active.

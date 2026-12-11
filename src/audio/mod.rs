@@ -1,6 +1,9 @@
 mod analysis;
+mod audition;
+mod footstep;
 mod mixer;
 mod plots;
+mod struck_object;
 mod synthesis;
 use crate::{
     Result,
@@ -207,3 +210,51 @@ pub fn source(command: &Value) -> Result<(Value, Vec<u8>)> {
     ))
 }
 pub use mixer::process;
+pub use audition::create_audition;
+
+pub fn family_sources(command: &Value) -> Result<Vec<(Value, Vec<u8>)>> {
+    let family = command["id"].as_str().ok_or("Provide a family ID")?;
+    validate_id(family)?;
+    if option_str(command, "instrument", "struck-object")? != "struck-object" {
+        return Err("Take families require the struck-object instrument".into());
+    }
+    if command.get("strike").is_some() {
+        return Err("Use strikes to specify family strike levels".into());
+    }
+
+    let strikes = command["strikes"].as_array().filter(|values| (1..=16).contains(&values.len())).ok_or("Provide 1 to 16 strikes")?;
+    let takes = command["takes"].as_u64().filter(|count| (1..=16).contains(count)).ok_or("Provide 1 to 16 takes per strike")?;
+    let family_seed = struck_object::seed(command)?;
+    let seconds = number(command, "seconds", 1.5, 0.001, 120.)?;
+    if seconds * strikes.len() as f64 * takes as f64 > 120. {
+        return Err("Total family audio must fit within 120 seconds".into());
+    }
+
+    let mut previous = -1.;
+    for strike in strikes {
+        let strength = strike.as_f64().filter(|value| (0. ..=1.).contains(value)).ok_or("Family strikes must be between 0 and 1")?;
+        if strength <= previous {
+            return Err("Family strikes must be in increasing order".into());
+        }
+        previous = strength;
+    }
+
+    let mut request = command.clone();
+    request["command"] = json!("source_generate");
+    request["instrument"] = json!("struck-object");
+    let mut sources = Vec::new();
+    for (index, strike) in strikes.iter().enumerate() {
+        let layer = index + 1;
+        request["strike"] = strike.clone();
+        for take in 1..=takes {
+            let id = format!("{family}-v{layer}-t{take}");
+            let stream = index as u32 * 16 + take as u32;
+            request["id"] = json!(id);
+            request["seed"] = json!(family_seed.wrapping_add(stream.wrapping_mul(0x9e3779b9)));
+            let (mut record, bytes) = source(&request)?;
+            record["provenance"]["settings"]["family"] = json!({"id":family,"seed":family_seed,"layer":layer,"take":take});
+            sources.push((record, bytes));
+        }
+    }
+    Ok(sources)
+}

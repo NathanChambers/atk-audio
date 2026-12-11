@@ -24,6 +24,9 @@ let workspaceIndex = 0;
 let playbackIndex = 0;
 let selectedPreset = null;
 let selectedClip = null;
+let capturedRevision = null;
+let pendingSnapshot = null;
+let playheadSeconds = 0;
 let arrangementDuration = 1;
 let visibleDuration = 1;
 let selectionVersion = 0;
@@ -98,7 +101,7 @@ async function refreshWorkspaces(signal) {
     projectTag = snapshot.tag;
     if (firstDiscovery) {
         firstDiscovery = false;
-        if (!selection) openWorkspaces();
+        if (!selection && !element("snapshot-panel").open) openWorkspaces();
     }
     if (element("workspace-picker").open) drawWorkspaces();
 }
@@ -236,6 +239,7 @@ function load({path, label}) {
     playbackUpdatePending = false;
     selection = path;
     documentTag = null;
+    capturedRevision = null;
     asset = null;
     sources = {};
     selectedPreset = null;
@@ -275,6 +279,12 @@ async function refreshSelection(signal) {
     stop();
     applySnapshot(next, loaded);
     documentTag = snapshot.tag;
+    capturedRevision = {
+        asset: snapshot.data.revision ?? null,
+        base: snapshot.data.baseRevision ?? null,
+        draft: snapshot.data.draftRevision ?? null,
+    };
+    if (pendingSnapshot && path.endsWith('/' + pendingSnapshot.session)) restoreAudioSnapshot();
     const isSession = snapshot.data.revision === undefined;
     const label = isSession ? "Session · " + snapshot.data.id : "Asset";
     const draftRevision = "draft rev " + (snapshot.data.draftRevision ?? 0) + " · from rev " + snapshot.data.baseRevision;
@@ -498,8 +508,9 @@ function setTimelineDuration(duration) {
 }
 
 function showPlaybackPosition(position) {
+    playheadSeconds = position;
     if (position > visibleDuration) {
-        setTimelineDuration(Math.min(playback.duration, Math.max(position, visibleDuration * 2)));
+        setTimelineDuration(Math.min(playback?.duration ?? position, Math.max(position, visibleDuration * 2)));
     }
     const playhead = element("playhead");
     if (playhead) playhead.style.left = (100 * position / visibleDuration) + "%";
@@ -536,6 +547,8 @@ function drawClip(track, clip) {
     const item = button("", () => showDetails(track, clip));
     item.className = "clip";
     item.title = clip.name;
+    item.dataset.clip = clip.id;
+    item.setAttribute("aria-pressed", String(clip.id === selectedClip));
     const canvas = document.createElement("canvas");
     canvas.width = 0;
     canvas.height = 0;
@@ -577,6 +590,9 @@ function drawWaveform(canvas, clip, source) {
 
 function showDetails(track, clip) {
     selectedClip = clip.id;
+    for (const item of document.querySelectorAll('[data-clip]')) {
+        item.setAttribute("aria-pressed", String(item.dataset.clip === selectedClip));
+    }
     const source = asset.sources.find(source => source.id === clip.source);
     const mappings = asset.mappings.filter(mapping => mapping.clip === clip.id);
     const fields = {
@@ -767,5 +783,53 @@ window.addEventListener("pageshow", event => {
     connectEvents();
     refreshProject();
 });
+function restoreAudioSnapshot() {
+    const state = pendingSnapshot;
+    pendingSnapshot = null;
+    stop();
+    const preset = asset.presets?.find(item => item.id === state.preset);
+    updatePlaybackSelection(preset ?? null);
+    const track = asset.tracks.find(item => item.id === state.track);
+    const clip = track?.clips.find(item => item.id === state.clip);
+    selectedClip = null;
+    if (clip) showDetails(track, clip);
+    else {
+        element("details").textContent = "Select a clip on the timeline.";
+        for (const item of document.querySelectorAll("[data-clip]")) {
+            item.setAttribute("aria-pressed", "false");
+        }
+    }
+    element("clip-panel").open = Boolean(clip);
+    if (Number.isFinite(state.playhead_seconds)) {
+        const position = Math.max(0, Math.min(arrangementDuration, state.playhead_seconds));
+        const playhead = element("playhead");
+        if (playhead) playhead.hidden = position === 0;
+        showPlaybackPosition(position);
+    }
+}
+
+installViewerSnapshots("atk-audio", () => {
+    if (!asset || !capturedRevision) return null;
+    const [, , kind, session] = selection.split("/");
+    const track = asset.tracks.find(item => item.clips.some(clip => clip.id === selectedClip));
+    const clip = track?.clips.find(item => item.id === selectedClip);
+    return {
+        session, kind, revision: capturedRevision,
+        mode: selectedPreset ? "preset" : "arrangement",
+        preset: selectedPreset?.id ?? null,
+        track: track?.id ?? null,
+        clip: clip?.id ?? null,
+        range_seconds: clip ? { start: clip.start, end: clip.start + clip.duration } : null,
+        playhead_seconds: Math.round(playheadSeconds * 100) / 100,
+    };
+}, state => {
+    const path = "/api/" + state.kind + "/" + state.session;
+    const workspace = workspaces.find(item => item.path === path);
+    if (!workspace) throw Error("The saved audio workspace is unavailable.");
+    pendingSnapshot = state;
+    if (selection === path && asset) restoreAudioSnapshot();
+    else load(workspace);
+});
+
 connectEvents();
 refreshProject();

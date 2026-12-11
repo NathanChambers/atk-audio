@@ -1,6 +1,8 @@
 use super::*;
 use rustfft::{Fft, FftPlanner, num_complex::Complex64};
 use std::sync::Arc;
+mod modal;
+mod tokens;
 fn round(v: f64, d: i32) -> f64 {
     let factor = 10f64.powi(d);
     (v * factor + 0.5).floor() / factor
@@ -349,13 +351,20 @@ pub(super) fn analyze(a: &Audio, c: &Value, mut meta: Value) -> Result<(Value, V
                     .extend(impulse(a, first, last).as_object().unwrap().clone());
                 return Ok((meta, vec![]));
             }
+            "modal" => {
+                modal::fit(a, c, first, last, &mut meta)?;
+                return Ok((meta, vec![]));
+            }
             "waveform" => {
                 meta["start"] = json!(start);
                 meta["end"] = json!(end);
                 return plots::waveform(a, meta, first, last);
             }
-            "features" | "mel" => (),
-            _ => return Err("Expected waveform, features, mel, pcm or impulse format".into()),
+            "tokens" if (last - first) as f64 / a.rate > 120. => {
+                return Err("Token analysis supports up to 120 seconds per range".into());
+            }
+            "features" | "mel" | "tokens" => (),
+            _ => return Err("Expected waveform, features, mel, pcm, impulse, modal or tokens format".into()),
         }
     }
     let size = number(c, "fftSize", 4096., 512., 16384.)?;
@@ -478,6 +487,10 @@ pub(super) fn analyze(a: &Audio, c: &Value, mut meta: Value) -> Result<(Value, V
         pitches.push(pitch.map(|(hz, _)| 1200. * (hz / 440.).log2()));
         levels_trace.push((rms > -65.).then_some(rms));
         timbres.push(centroid.filter(|_| rms > -65.));
+    }
+    if format == "tokens" {
+        tokens::timeline(a, first, last, frames, &mut meta);
+        return Ok((meta, vec![]));
     }
     meta["frames"] = json!(frames);
     meta["onsets"] = json!(onsets(a, first, last));

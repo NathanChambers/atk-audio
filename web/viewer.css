@@ -158,3 +158,15 @@ dd { margin: 0; overflow-wrap: anywhere; }
     footer details { position: static; }
     footer .popover, #control-panel .popover { left: 12px; right: auto; }
 }
+
+#snapshot-panel { width: min(34rem, calc(100vw - 2rem)); }
+.snapshot-heading, #snapshot-form, .snapshot-row { display: flex; align-items: center; gap: .45rem; }
+.snapshot-heading { justify-content: space-between; }
+.snapshot-heading h2 { margin: 0 0 .5rem; }
+#snapshot-form { margin: .6rem 0; }
+#snapshot-name, .snapshot-row > span { min-width: 0; flex: 1; }
+#snapshot-results { max-height: 44vh; overflow: auto; }
+.snapshot-row { padding: .4rem 0; flex-wrap: wrap; }
+.snapshot-row > span { overflow-wrap: anywhere; }
+#snapshot-status { min-height: 1em; margin-bottom: 0; }
+#snapshot-status > input { width: 100%; }

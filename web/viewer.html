@@ -19,7 +19,8 @@
                 <div class="connection" role="status"><span id="connection-dot"></span><span id="connection">Connecting</span><span id="revision"></span></div>
             </div>
         </div>
-        <button id="tune-open" type="button" aria-label="Record audio" aria-haspopup="dialog" aria-controls="tune-dialog" title="Record audio">
+        <button id="snapshots-open" type="button">Snapshots</button>
+      <button id="tune-open" type="button" aria-label="Record audio" aria-haspopup="dialog" aria-controls="tune-dialog" title="Record audio">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></svg>
         </button>
     </header>
@@ -51,7 +52,19 @@
             <a download="sung-tune.wav">Download WAV</a>
         </div>
     </dialog>
-    <dialog id="workspace-picker" aria-label="Switch workspace">
+      <dialog id="snapshot-panel" aria-labelledby="snapshot-heading">
+    <div class="snapshot-heading">
+      <h2 id="snapshot-heading">Snapshots</h2>
+      <form method="dialog"><button type="submit">Close</button></form>
+    </div>
+    <form id="snapshot-form">
+      <input id="snapshot-name" maxlength="80" aria-label="Snapshot name" placeholder="Name (optional)">
+      <button type="submit">Save snapshot</button>
+    </form>
+    <div id="snapshot-results"></div>
+    <p id="snapshot-status" role="status"></p>
+  </dialog>
+  <dialog id="workspace-picker" aria-label="Switch workspace">
         <input id="workspace-search" type="text" role="combobox" aria-label="Search workspaces" aria-controls="workspace-results" aria-expanded="true" autocomplete="off" spellcheck="false" placeholder="Search assets and sessions…" autofocus>
         <div id="workspace-results" role="listbox" aria-label="Audio workspaces"></div>
         <p id="workspace-empty" role="status" hidden>No matching workspaces.</p>
@@ -95,6 +108,7 @@
             <div id="controls" class="popover"></div>
         </details>
     </footer>
+    <script src="/snapshots.js"></script>
     <script type="module" src="/viewer.mjs"></script>
 </body>
 </html>
