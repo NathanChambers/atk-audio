@@ -99,8 +99,10 @@ impl Project {
         edit: impl FnOnce(&mut Value) -> Result<Value>,
     ) -> Result<Value> {
         let path = self.document_path("sessions", session_id)?;
-        let _lock = if self.write_lock.is_none() {
-            Some(self.lock()?)
+        let _locks = if self.write_lock.is_none() {
+            let gate = self.project_lock(true)?;
+            let draft = Self::lock_file(path.with_extension("lock"), false)?;
+            Some((gate, draft))
         } else {
             None
         };
@@ -157,6 +159,7 @@ impl Project {
             .unwrap_or_default()
             .to_owned();
         let published_path = self.document_path("assets", &asset_id)?;
+        let _asset = Self::lock_file(published_path.with_extension("lock"), false)?;
         let published = read_json(&published_path)?.unwrap_or(Value::Null);
         let revision = published["revision"].as_u64().unwrap_or(0);
         let previous_publish = session["lastPublication"].is_string()
@@ -193,11 +196,18 @@ impl Project {
     }
 
     fn lock(&self) -> Result<File> {
+        self.project_lock(false)
+    }
+
+    fn project_lock(&self, shared: bool) -> Result<File> {
         for kind in ["assets", "sessions", "sources"] {
             fs::create_dir_all(self.directory(kind))?;
         }
 
-        let path = self.directory("write-lock");
+        Self::lock_file(self.directory("write-lock"), shared)
+    }
+
+    fn lock_file(path: PathBuf, shared: bool) -> Result<File> {
         let lock = match OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) {
             Ok(file) => file,
             Err(_) if path.is_dir() => {
@@ -211,7 +221,8 @@ impl Project {
 
         // Keep the lock file in place so every writer locks the same file.
         for attempt in 0..100 {
-            match lock.try_lock() {
+            let result = if shared { lock.try_lock_shared() } else { lock.try_lock() };
+            match result {
                 Ok(()) => return Ok(lock),
                 Err(TryLockError::WouldBlock) if attempt < 99 => {
                     std::thread::sleep(Duration::from_millis(40));

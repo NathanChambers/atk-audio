@@ -1,0 +1,38 @@
+[
+  {
+    "time": 0,
+    "mode": "PARK",
+    "speed": 0,
+    "charge": 82
+  },
+  {
+    "time": 0.2,
+    "mode": "DRIVE",
+    "speed": 0,
+    "charge": 82
+  },
+  {
+    "time": 0.6,
+    "mode": "DRIVE",
+    "speed": 24,
+    "charge": 82
+  },
+  {
+    "time": 1,
+    "mode": "PARK",
+    "speed": 0,
+    "charge": 82
+  },
+  {
+    "time": 1.3,
+    "mode": "DRIVE",
+    "speed": 0,
+    "charge": 82
+  },
+  {
+    "time": 1.7,
+    "mode": "DRIVE",
+    "speed": 32,
+    "charge": 81
+  }
+]

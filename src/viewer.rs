@@ -1,3 +1,5 @@
+#[path = "../web/explorer.rs"]
+mod explorer;
 use crate::{Result, project::Project};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -103,6 +105,13 @@ fn handle(
         )?);
     }
 
+    if path == "/api/explorer" {
+        let data = explorer::snapshot(&project.root, "audio");
+        return Ok(send(&mut stream, "200 OK", "application/json", data.as_bytes(), None)?);
+    }
+    if path == "/explorer.js" {
+        return Ok(send(&mut stream, "200 OK", "text/javascript", include_bytes!("../web/explorer.js"), None)?);
+    }
     if let Some((content_type, bytes)) = static_file(path) {
         return Ok(send(&mut stream, "200 OK", content_type, bytes, None)?);
     }

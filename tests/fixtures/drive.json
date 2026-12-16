@@ -1,0 +1,83 @@
+{
+  "seconds": 2,
+  "bindings": {
+    "engage": {
+      "field": "mode",
+      "equals": "DRIVE"
+    },
+    "motor": {
+      "field": "speed"
+    }
+  },
+  "setup": [
+    {
+      "command": "control_add",
+      "type": "trigger",
+      "id": "engage"
+    },
+    {
+      "command": "control_add",
+      "type": "slider",
+      "id": "motor",
+      "min": 0,
+      "max": 60,
+      "value": 0
+    },
+    {
+      "command": "source_generate",
+      "id": "click",
+      "instrument": "muted-pluck",
+      "seconds": 0.2,
+      "frequency": 660,
+      "strike": 0.3
+    },
+    {
+      "command": "source_generate",
+      "id": "whine",
+      "frequency": 160,
+      "harmonics": 3,
+      "seconds": 1,
+      "attack": 0,
+      "release": 0,
+      "gain": 0.3
+    },
+    {
+      "command": "track_add",
+      "id": "panel"
+    },
+    {
+      "command": "clip_add",
+      "id": "confirm",
+      "source": "click",
+      "trigger": "engage",
+      "track": "panel",
+      "gain": 0.65
+    },
+    {
+      "command": "clip_add",
+      "id": "traction",
+      "source": "whine",
+      "track": "panel",
+      "loop": true,
+      "duration": 2,
+      "fadeIn": 0.02,
+      "fadeOut": 0.02
+    },
+    {
+      "command": "mapping_set",
+      "control": "motor",
+      "clip": "traction",
+      "target": "pitch",
+      "min": 1,
+      "max": 2
+    },
+    {
+      "command": "mapping_set",
+      "control": "motor",
+      "clip": "traction",
+      "target": "gain",
+      "min": 0.04,
+      "max": 0.65
+    }
+  ]
+}

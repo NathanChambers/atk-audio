@@ -49,7 +49,45 @@ struct Options {
     editor_job_host: bool,
 }
 
+mod discovery;
 fn main() -> ExitCode {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--interfaces")) {
+        if let Err(error) = discovery::interfaces() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
+    if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--discover")]) {
+        if let Err(error) = discovery::discover() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return std::process::ExitCode::SUCCESS;
+    }
+    if std::env::args_os().skip(1).eq([std::ffi::OsStr::new("--manifest")]) {
+        let manifest = serde_json::json!({
+            "editor": {"schema":1,"scope":"session","actions":["status","renew","pin","unpin","close_when_idle"],"transport":"editor_lease"},
+            "interfaces": {"schema":1,"args":["--interfaces","SESSION"],"root":"cwd"},
+            "exchange": {
+                "schema": 1,
+                "inputs": [],
+                "outputs": [{"format":"image/png","command":"spectrogram","usage":"Use --output spectrum.png for a visualisation, not playable audio."},
+                    {"format":"audio/wav","command":"session_render","usage":"Use --output cue.wav"}]
+            },
+            "discovery": {"schema":1,"args":["--discover"],"root":"cwd"},
+            "schema": 1,
+            "id": "audio",
+            "version": env!("CARGO_PKG_VERSION"),
+            "capabilities": ["audio.synthesize", "audio.mix", "audio.render"],
+            "produces": ["audio/wav"],
+            "consumes": ["application/json", "audio/wav"],
+            "usage": "atk-audio-cli --session beacon --file recipes/cue.json --output assets/beacon.wav. End the batch with session_render."
+        });
+        println!("{manifest}");
+        return ExitCode::SUCCESS;
+    }
+
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

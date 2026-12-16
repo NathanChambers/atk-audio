@@ -2,3 +2,23 @@
 /.team/
 /target/
 /.playwright-mcp/
+
+# Local project state, trials and diagnostics
+/.atk/
+/.cad/
+/.mesh/
+/.ui/
+/.vector/
+/.workspace/
+/.workspaces/
+/.studio/
+/.temp/
+/sessions/
+/workspaces/
+/examples/
+/artifacts/
+/project.json
+/*.log
+*.stackdump
+__pycache__/
+/node_modules/

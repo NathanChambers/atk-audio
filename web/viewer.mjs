@@ -101,7 +101,7 @@ async function refreshWorkspaces(signal) {
     projectTag = snapshot.tag;
     if (firstDiscovery) {
         firstDiscovery = false;
-        if (!selection && !element("snapshot-panel").open) openWorkspaces();
+        if (!window.ATKExplorer && !selection && !element("snapshot-panel").open) openWorkspaces();
     }
     if (element("workspace-picker").open) drawWorkspaces();
 }
@@ -228,12 +228,37 @@ function openWorkspaces() {
     refreshProject();
 }
 
+window.ATKExplorer?.mount({
+    tool: "audio",
+    current: () => selection,
+    version: () => documentTag,
+    assets: () => workspaces.map(entry => {
+        const session = entry.path.startsWith("/api/sessions/");
+        const key = entry.path.split("/").pop();
+        const uri = session ? "atk://audio/audio-" + key : "atk://audio/published-" + key;
+        return {...entry, id:entry.path, uri, name:entry.label.split(" · ")[0], tag:key, folder:session ? "Drafts" : "Published"};
+    }),
+    open: load,
+    structure: () => (asset?.tracks || []).map(track => ({
+        id:track.id, name:track.name || track.id, track,
+        children:track.clips.map(clip => ({id:clip.id, name:clip.name || clip.id, clip, track}))
+    })),
+    select: item => {
+        const control = trackButtons.get(item.track.id)?.mute;
+        control?.scrollIntoView({block:"nearest"});
+        control?.focus();
+        if (item.clip) showDetails(item.track, item.clip);
+    }
+});
+
+const tabClips = new Map();
 function load({path, label}) {
     if (selection === path) {
         scheduleRefresh();
         return;
     }
 
+    if (selection) tabClips.set(selection, selectedClip);
     selectionVersion++;
     stop();
     playbackUpdatePending = false;
@@ -243,7 +268,7 @@ function load({path, label}) {
     asset = null;
     sources = {};
     selectedPreset = null;
-    selectedClip = null;
+    selectedClip = tabClips.get(path) ?? null;
     trackMonitor.clear();
     element("clip-panel").open = false;
     element("control-panel").open = false;

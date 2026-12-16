@@ -8,6 +8,8 @@ Design and analyze sound effects with an AI agent. Audition saved arrangements i
 - Audition layers with mute and solo, adjust controls live, and preview saved automation presets.
 - Export stereo WAV files and inspect waveforms, spectrograms, or structured audio measurements.
 
+See [event and control replay](tools/README.md) for mapping recorded state to native drafts and comparing rendered cues.
+
 ## Install
 
 Install a stable Rust toolchain. The browser viewer uses AudioWorklet for playback. From the atk-audio source checkout, run:
