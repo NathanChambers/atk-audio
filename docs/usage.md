@@ -2,6 +2,21 @@
 
 [Installation and quickstart](../README.md)
 
+## Authoring workflow
+
+For an existing draft, use `session_inspect` to identify the affected layers and timing. Audition the changed passage in context. Use a spectrogram only for a specific frequency or timing question.
+
+- Start a draft with `session_start` and its asset ID. Pass `--session ID` for draft operations.
+- Batch commands with known inputs using MCP `batch` or a CLI JSON array. Split batches when a later command depends on a returned result. Earlier successful edits are saved when a later command fails.
+- Use `batch_submit` with a stable `id` and native `commands` for long edits, renders, or analysis jobs. Keep `--project` and `--session` the same when polling `batch_status`. If acknowledgement is lost, check status or repeat the same ID and commands. Fetch individual replies by their one-based `reply` index. If a job is interrupted, inspect the saved draft and receipts before resubmitting any work.
+- Use `session_render` for WAV exports and `spectrogram` or waveform analysis for PNG inspection. Supply a fresh path as MCP `output_path` or CLI `--output FILE`.
+- Set `output_path` on each background export and resolve relative paths from the project root. Use `editor_lease` to renew or pin a job host during a long editing session or close it after the active job drains.
+- Publish with `session_publish` when publication is requested. If another session advanced the asset revision, inspect the current asset before deciding how to reconcile the draft.
+
+For recorded vehicle state, use `tools/telemetry.py` and `tools/README.md` in the Audio checkout. Check event counts, held-state retriggers and peaks, then audition the actual cue in context. UI can consume the same sample sequence.
+
+For an introductory exercise, request the `quickstart` topic. For detailed synthesis and playback options, read `command-api`.
+
 ## Quickstart
 
 In a fresh project directory, generate the included sound collection and render a short WAV:

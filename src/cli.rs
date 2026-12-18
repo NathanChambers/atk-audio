@@ -458,7 +458,7 @@ fn mcp_execute(project: &Project, options: &Options, name: &str, arguments: &Val
 fn command_help() -> Value {
     json!({
         "commands": {
-            "help": {},
+            "help": {"topic":"workflow","all":false,"offset":0,"limit":32},
             "project_list": {},
             "list_viewer_sessions": {},
             "viewer_context": {"id":"viewer session UUID, optional for one live tab"},
