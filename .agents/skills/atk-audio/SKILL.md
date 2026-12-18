@@ -9,13 +9,13 @@ When project intent or source paths are missing and Workspace is available, run 
 
 For an existing draft, use `session_inspect` to identify the affected layers and timing. Audition the changed passage in context. Use a spectrogram only for a specific frequency or timing question.
 
-Use `atk-audio-cli --project DIR --session ID` when choosing or switching targets during a task. Use MCP tools already attached to the intended project and session when available. Follow an explicit user preference for either transport. If atk-audio cannot perform a required operation, explain the limitation and ask before switching to external authoring.
+With dynamic MCP, call `select_workspace` with the absolute project root and session. For a new session set `create:true` and follow with the native creation command. Use `schema` for discovery, `execute` with a native JSON command in `request`, and `preview` for inline audio. To switch projects call `select_workspace` again. Follow an explicit user preference for either transport. If atk-audio cannot perform a required operation, explain the limitation and ask before switching to external authoring.
 
 For recorded vehicle state, use `tools/telemetry.py` and `tools/README.md` in the Audio checkout. Check event counts, held-state retriggers and peaks, then audition the actual cue in context. UI can consume the same sample sequence.
 
 - Check `atk-audio-cli --help` for commands and `atk-audio --help` for viewer options. Use the source checkout README for installation and the command reference.
 - Run `atk-audio-cli` from the intended project directory or pass `--project DIR`. Use `project_list` to find saved assets and sessions. Use a distinct session ID for a new draft.
-- When configuring a stdio MCP host, launch `atk-audio-cli --mcp --project DIR --session ID`. Use a separate process for each MCP target.
+- For a fixed stdio MCP target, launch `atk-audio-cli --mcp --project DIR --session ID`. Use a separate process for each MCP target.
 - Pass JSON through stdin or `--file FILE`. In PowerShell, use `'{"command":"project_list"}' | atk-audio-cli --project .`.
 - Start a draft with `session_start` and its asset ID. Pass `--session ID` for draft operations.
 - Batch commands with known inputs using MCP `batch` or a CLI JSON array. Split batches when a later command depends on a returned result. Earlier successful edits are saved when a later command fails.
